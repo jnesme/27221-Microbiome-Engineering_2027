@@ -1,0 +1,28 @@
+# Module 0 (R intro) + Module 1 (metabarcoding): R, DADA2, phyloseq, vegan, JupyterLab.
+# Tested end to end on 2026-12-17 (see docs/test_report.md) with the versions noted.
+#   mamba env create -p /path/to/shared/27221/envs/module1 -f envs/module1.yml
+#   conda activate /path/to/shared/27221/envs/module1
+#   R -e 'IRkernel::installspec(name = "ir", displayname = "R (27221)", user = FALSE)'
+#
+# Build it on a node WITH internet access: bioconductor-genomeinfodbdata (pulled
+# in by dada2) downloads its data from bioconductor.org at install time. If that
+# download fails, the env still installs but `library(dada2)` fails with
+# "there is no package called 'GenomeInfoDbData'".
+name: module1
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.4
+  - bioconductor-dada2=1.34       # tested 1.34.0
+  - bioconductor-phyloseq=1.50    # tested 1.50.0
+  - bioconductor-shortread
+  - r-vegan                       # tested 2.7-5
+  - r-tidyverse                   # tested 2.0.0
+  - r-irkernel
+  - jupyterlab                    # tested 4.7.0
+  - cutadapt                      # tested 5.2
+  # dada2 1.34 from bioconda is built against the old TBB API. With tbb 2021+
+  # `library(dada2)` fails: "undefined symbol: _ZTIN3tbb4taskE". Keep these pins.
+  - tbb=2020.2
+  - r-rcppparallel<5.1.10

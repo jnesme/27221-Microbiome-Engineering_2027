@@ -1,0 +1,32 @@
+# Module 2 (shotgun metagenomics): anvi'o 9 + assembly, mapping and binning tools.
+# Tested end to end on 2026-12-17 (see docs/test_report.md) with the versions noted.
+#   mamba env create -p /path/to/shared/27221/envs/anvio-9 -f envs/anvio-9.yml
+#   conda activate /path/to/shared/27221/envs/anvio-9
+#   anvi-setup-scg-taxonomy -T 4                 # offline, uses data shipped with anvi'o
+#   anvi-setup-ncbi-cogs --cog-data-dir /path/to/shared/27221/databases/cogs -T 8   # needs internet
+#   anvi-setup-kegg-data --kegg-data-dir /path/to/shared/27221/databases/kegg -T 8  # needs internet
+name: anvio-9
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.10
+  - anvio-minimal=9
+  # DIAMOND 2.2 prints a banner that anvi'o 9 does not skip, and
+  # anvi-run-scg-taxonomy then fails with "list index out of range" (anvi'o
+  # blames the DIAMOND version). 2.1.10 works. Keep this pin.
+  - diamond=2.1.10
+  - megahit=1.2.9
+  - fastp
+  - seqkit
+  - seqtk
+  - bowtie2
+  - samtools
+  - prodigal
+  - hmmer
+  - metabat2                      # instructor-side binning only
+  - concoct                       # instructor-side binning only
+  # CONCOCT imports pkg_resources, which setuptools >= 81 no longer ships.
+  - setuptools<81
+  - das_tool                      # instructor-side binning only
+  - fastani                       # Session 2 section 7 (ANI against isolates)

@@ -1,0 +1,704 @@
+---
+title: "Module 0 — A short introduction to R, and your first phyloseq object"
+subtitle: "27221 Microbiome Engineering — warm-up before the metabarcoding module"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+## Before you start
+
+The metabarcoding notebooks in Module 1 are written in **R**, a programming
+language built for statistics and data analysis that most microbiome
+researchers use. **You will not have to write code from scratch** in this
+course. You will read pre-written code, run it, and change a few values. So
+the goal of this notebook is simple: by the end, you should be able to look
+at a cell and say roughly *what it does and what it produces*.
+
+The notebook has three parts:
+
+* **Part A (sections 1–7):** just enough R to read the course notebooks.
+* **Part B (sections 8–13):** the `phyloseq` package, which stores a
+  microbiome dataset, explored with a public example dataset called
+  **GlobalPatterns**. Everything you do here, you'll do again in Module 1 on
+  wastewater treatment plant data.
+* **Part C (sections 14–15):** your turn. You pick a question, make one
+  figure and write a short interpretation. This is the same format as the
+  deliverable of every module in the course, so today is a practice run.
+
+### Session plan (4 h)
+
+| Time | Segment |
+|---|---|
+| 0:00–0:30 | Log in (ThinLinc → JupyterLab), open this notebook, run section 0 |
+| 0:30–1:15 | **Part A** — just enough R |
+| 1:15–1:30 | Break |
+| 1:30–2:30 | **Part B** — your first phyloseq object |
+| 2:30–3:30 | **Part C** — your turn: one question, one figure |
+| 3:30–4:00 | Share-out: a few figures on screen, then a preview of Module 1 |
+
+### How a notebook works
+
+* A notebook is made of **cells**. Text cells (like this one) explain; **code
+  cells** contain R code.
+* To run a code cell, click in it and press **Shift + Enter**. The result
+  appears below the cell.
+* While a cell runs, it shows `[*]`. When it is done, it shows a number such as
+  `[5]`, which is the order in which cells were run.
+* **Order matters.** If a cell uses an object created in an earlier cell, the
+  earlier cell must have been run first. If things get confusing, use
+  *Kernel → Restart Kernel and Run All Cells* to start clean.
+* You can't break anything. Edit the code, rerun it, and see what changes.
+
+> **R, RStudio and Jupyter.** You'll often hear "RStudio" in tutorials. RStudio
+> is just a program for writing and running R. Here we run R inside
+> **JupyterLab** on the DTU HPC instead, because RStudio isn't available
+> there. The R code is identical: everything in this notebook also works in
+> RStudio on your own laptop if you want to keep practising after the course.
+
+---
+
+## 0. Check your setup
+
+Run the cell below. It should print the R version and the phyloseq version,
+with no red error message. If you get an error, call an instructor now: it's
+much easier to fix at the start than halfway through.
+
+```{r check-setup}
+R.version.string
+library(phyloseq)
+packageVersion("phyloseq")
+```
+
+---
+
+# Part A — Just enough R
+
+## 1. R as a calculator
+
+Run the cell below. Lines starting with `#` are **comments**: R ignores them,
+they are notes for humans.
+
+```{r calculator}
+# Simple arithmetic
+2 + 3
+10 / 4
+2^10
+
+# Functions: a name followed by parentheses
+sqrt(16)
+log10(1000)
+```
+
+---
+
+## 2. Objects: giving a name to a value
+
+The arrow `<-` stores a value under a name. Nothing is printed: the value is
+stored, ready to be used later. Typing the name alone prints it.
+
+```{r objects}
+reads_sample_A <- 25000
+reads_sample_B <- 18000
+
+reads_sample_A
+reads_sample_A + reads_sample_B
+```
+
+Two things that trip everyone up at first:
+
+* R is **case-sensitive**: `reads_sample_A` and `Reads_Sample_A` are different names.
+* Assigning to an existing name **overwrites** it silently.
+
+```{r overwrite}
+reads_sample_A <- 30000   # overwrite the old value
+reads_sample_A
+```
+
+---
+
+## 3. Vectors: many values in one object
+
+`c()` ("combine") makes a **vector**: an ordered series of values of the same
+kind. Imagine the number of reads you got for five samples:
+
+```{r vectors}
+read_counts <- c(25000, 18000, 31000, 950, 22000)
+names(read_counts) <- c("S1", "S2", "S3", "S4", "S5")
+read_counts
+
+length(read_counts)   # how many values
+sum(read_counts)      # total reads
+mean(read_counts)
+```
+
+### Picking values out with `[ ]`
+
+Square brackets select elements, by position or by name:
+
+```{r indexing}
+read_counts[1]            # the first one
+read_counts[c(1, 3)]      # the first and the third
+read_counts["S4"]         # by name
+```
+
+### Asking TRUE/FALSE questions
+
+Comparisons (`>`, `<`, `==` for "equal to", `!=` for "not equal to") return
+`TRUE` or `FALSE` for each element. Putting such a test inside `[ ]` keeps
+only the elements where it is `TRUE`. This is exactly what "filtering" means
+in data analysis.
+
+```{r logical}
+read_counts > 5000
+read_counts[read_counts > 5000]
+```
+
+Text values are written in quotes. `%in%` asks "is this value one of these?":
+
+```{r characters}
+sample_types <- c("Soil", "Ocean", "Soil", "Feces", "Ocean")
+sample_types %in% c("Soil", "Ocean")
+```
+
+**Question:** Sample `S4` has 950 reads, while the others have about 20,000.
+Would you trust its community composition as much as the others'? Why or
+why not?
+
+---
+
+## 4. Functions and their arguments
+
+A function takes inputs (**arguments**) inside parentheses. Arguments can be
+named, which makes code easier to read:
+
+```{r functions}
+round(3.14159, digits = 2)
+round(3.14159, digits = 0)
+```
+
+To read the help page of any function, put a `?` in front of its name. The
+**Examples** section at the bottom of the help page is usually the most useful
+part.
+
+```{r help, eval=FALSE}
+?round
+```
+
+---
+
+## 5. Data frames: tables
+
+Most of your data will be **tables**: one row per sample, one column per
+variable. In R, a table is a **data frame**.
+
+```{r dataframe}
+samples <- data.frame(
+  sample = c("S1", "S2", "S3", "S4", "S5"),
+  type   = c("Soil", "Ocean", "Soil", "Feces", "Ocean"),
+  reads  = c(25000, 18000, 31000, 950, 22000)
+)
+samples
+```
+
+Useful ways to look at and use a data frame:
+
+```{r dataframe-explore}
+nrow(samples)      # number of rows
+str(samples)       # structure: column names and types
+samples$reads      # one column, with $
+samples[2, ]       # row 2, all columns     -> [row, column]
+samples[, "type"]  # all rows, column "type"
+```
+
+Adding a column, and keeping only some rows:
+
+```{r dataframe-modify}
+samples$reads_thousands <- samples$reads / 1000
+samples[samples$reads > 5000, ]    # rows where reads > 5000
+```
+
+**Question:** In `samples[samples$reads > 5000, ]`, what does the part before
+the comma do, and why is nothing written after the comma?
+
+---
+
+## 6. Packages, and the pipe `%>%`
+
+R's basic toolbox is extended with **packages** written by the community.
+For this course they are **already installed** in the shared environment
+(please don't run `install.packages()`). You only need to *load* them at the
+start of each notebook with `library()`:
+
+```{r packages}
+library(phyloseq)    # stores and analyses microbiome data
+library(tidyverse)   # tools for tables (dplyr) and plots (ggplot2)
+```
+
+The tidyverse uses the **pipe** `%>%`. Read it as *"and then"*: it hands the
+result on its left to the function on its right. You'll see it in Module 1.
+
+```{r pipe}
+samples %>%
+  filter(reads > 5000) %>%     # keep samples with more than 5000 reads, and then
+  arrange(desc(reads))         # sort them from most to fewest reads
+```
+
+---
+
+## 7. When things go wrong: reading error messages
+
+Errors are normal. Even experienced people get several per hour. The
+message usually tells you what's wrong. Remove the `#` in front of each line
+below, run the cell, read the error, then put the `#` back.
+
+```{r errors}
+# mean(read_count)          # Error: object 'read_count' not found -> a typo (it's read_counts)
+# Mean(read_counts)         # Error: could not find function "Mean" -> R is case-sensitive
+# sum(read_counts           # nothing happens / "unexpected end of input" -> missing ")"
+```
+
+Three habits that solve most problems:
+
+1. Check spelling and capital letters.
+2. Check that you ran the earlier cells (look at the `[ ]` numbers).
+3. Restart the kernel and run all cells from the top.
+
+---
+
+# Part B — Your first phyloseq object
+
+## 8. Meet GlobalPatterns
+
+A microbiome dataset is really **several tables that belong together**:
+
+| Part | Accessor function | Contents | Shape |
+|---|---|---|---|
+| Abundance table | `otu_table()` | how many reads of each taxon in each sample | taxa × samples |
+| Sample data | `sample_data()` | metadata: where/when/how each sample was taken | samples × variables |
+| Taxonomy table | `tax_table()` | the classification of each taxon (Phylum … Genus) | taxa × ranks |
+| Tree *(optional)* | `phy_tree()` | evolutionary relationships between taxa | — |
+
+`phyloseq` keeps these together in one object and makes sure they stay
+consistent: if you remove a sample, it disappears from every table at once.
+
+**GlobalPatterns** comes with the package. It is a 16S rRNA (V4 region)
+survey of 26 samples from very different environments (soil, ocean, human
+gut, skin, tongue, freshwater…), from Caporaso et al. 2011, *PNAS*.
+
+```{r load-globalpatterns}
+data(GlobalPatterns)
+GlobalPatterns
+```
+
+```{r dimensions}
+ntaxa(GlobalPatterns)            # number of taxa
+nsamples(GlobalPatterns)         # number of samples
+sample_variables(GlobalPatterns) # the metadata columns
+rank_names(GlobalPatterns)       # the taxonomic ranks
+```
+
+Let's look inside each part, only the first few rows (the full tables are
+huge):
+
+```{r peek-otu}
+otu_table(GlobalPatterns)[1:5, 1:4]   # first 5 taxa, first 4 samples
+```
+
+```{r peek-tax}
+tax_table(GlobalPatterns)[1:5, ]
+```
+
+```{r peek-sampledata}
+head(sample_data(GlobalPatterns)[, c("SampleType", "Description")])
+table(sample_data(GlobalPatterns)$SampleType)   # how many samples of each type
+```
+
+**Question:** In the abundance table, what does one single number represent?
+What does a whole column represent?
+
+> **OTUs vs ASVs.** GlobalPatterns dates from 2011 and uses **OTUs** (sequences
+> clustered at 97% similarity). In Module 1 you will produce **ASVs** with
+> DADA2. For phyloseq it makes no difference: each row is "a taxon".
+
+---
+
+## 9. Sequencing depth differs between samples
+
+`sample_sums()` gives the total number of reads in each sample.
+
+```{r depth}
+depth <- sample_sums(GlobalPatterns)
+sort(depth)
+summary(depth)
+```
+
+**Question:** The deepest sample has roughly 40 times more reads than the
+shallowest. If taxon X has 1,000 reads in a shallow sample and 10,000 reads
+in a deep sample, can you conclude it is more abundant in the deep one? What
+would you need to do first?
+
+---
+
+## 10. Keeping only the samples you need
+
+`subset_samples()` filters samples using a metadata column, just like the
+filtering you did in section 3. Afterwards, some taxa are absent (0 reads)
+from all remaining samples, so we remove them with `prune_taxa()`.
+
+```{r choose-types}
+# >> YOUR DECISION << : pick 3 to 5 sample types to compare.
+# Choose among: "Feces", "Freshwater", "Freshwater (creek)", "Mock", "Ocean",
+#               "Sediment (estuary)", "Skin", "Soil", "Tongue"
+my_types <- c("Soil", "Ocean", "Feces", "Freshwater (creek)")
+```
+
+```{r subset}
+gp <- subset_samples(GlobalPatterns, SampleType %in% my_types)
+gp <- prune_taxa(taxa_sums(gp) > 0, gp)   # drop taxa with zero reads in all kept samples
+
+gp
+nsamples(gp)
+ntaxa(gp)
+```
+
+**Question:** How many taxa disappeared when you removed the other sample
+types? What does that tell you about how different these environments are?
+
+---
+
+## 11. Relative abundance and a first bar plot
+
+To compare samples with different depths, we convert counts to **relative
+abundance**: each count divided by the sample's total. The function
+`function(x) x / sum(x)` is applied to every sample.
+
+```{r relative-abundance}
+gp_rel <- transform_sample_counts(gp, function(x) x / sum(x))
+sample_sums(gp_rel)   # every sample now sums to 1 (= 100%)
+```
+
+Thousands of taxa are unreadable in a plot, so we **agglomerate** them at
+phylum level with `tax_glom()` (all taxa from the same phylum are added
+together) and keep the 8 most abundant phyla.
+
+```{r glom-phylum}
+gp_phylum <- tax_glom(gp_rel, taxrank = "Phylum")
+
+top_phyla <- names(sort(taxa_sums(gp_phylum), decreasing = TRUE))[1:8]
+gp_top <- prune_taxa(top_phyla, gp_phylum)
+```
+
+```{r barplot}
+options(repr.plot.width = 12, repr.plot.height = 6)   # plot size in Jupyter
+
+plot_bar(gp_top, fill = "Phylum") +
+  facet_wrap(~ SampleType, scales = "free_x", nrow = 1) +
+  labs(y = "Relative abundance") +
+  theme_bw()
+```
+
+`plot_bar()` makes a **ggplot**, so you can add layers with `+`:
+`facet_wrap()` splits the plot by sample type, `labs()` changes the labels,
+`theme_bw()` changes the look.
+
+**Question:** Which phylum dominates each environment? The bars don't reach
+1. Why not?
+
+---
+
+## 12. A preview of diversity analyses
+
+These are the two main analyses you'll run in Module 1, Session 2. Today,
+just run them and look at the output. The theory comes in class.
+
+**Alpha diversity** = diversity *within* each sample (how many taxa, how even).
+It is computed from the **raw counts** (`gp`), not relative abundance.
+
+```{r alpha}
+plot_richness(gp, x = "SampleType", measures = c("Observed", "Shannon")) +
+  theme_bw()
+```
+
+**Beta diversity** = how different samples are *from each other*. Each dot is
+a sample, and samples close together have similar communities. (Module 1
+uses NMDS instead of PCoA: a different ordination method that answers the
+same question.)
+
+```{r beta}
+ord <- ordinate(gp_rel, method = "PCoA", distance = "bray")
+plot_ordination(gp_rel, ord, color = "SampleType") +
+  geom_point(size = 4) +
+  theme_bw()
+```
+
+**Question:** Do samples group by environment? How large are the distances
+*within* a group compared with the distances *between* groups?
+
+---
+
+## 13. Building a phyloseq object from its parts
+
+In Module 1 you won't load a ready-made object: you'll **build** one from the
+ASV table (from DADA2), the taxonomy table, and your metadata table. Here is
+the same operation on GlobalPatterns, so the Module 1 step won't be new.
+
+```{r build-from-parts}
+# Take the three tables out of gp...
+counts <- as(otu_table(gp), "matrix")     # a plain numeric table
+taxa   <- as(tax_table(gp), "matrix")
+meta   <- data.frame(sample_data(gp))
+
+# ...and put them back together
+my_ps <- phyloseq(
+  otu_table(counts, taxa_are_rows = TRUE),
+  tax_table(taxa),
+  sample_data(meta)
+)
+my_ps
+```
+
+Two things that matter when you do this with your own data:
+
+**1. Orientation: `taxa_are_rows`.** In GlobalPatterns, taxa are rows. The
+table DADA2 gives you in Module 1 has **samples as rows** and ASVs as
+columns, so there you'll write `taxa_are_rows = FALSE`. Here is the
+same table flipped (`t()` = transpose), to show it works either way:
+
+```{r orientation}
+dim(counts)      # taxa x samples
+dim(t(counts))   # samples x taxa
+
+my_ps_flipped <- phyloseq(
+  otu_table(t(counts), taxa_are_rows = FALSE),
+  tax_table(taxa),
+  sample_data(meta)
+)
+my_ps_flipped
+```
+
+**2. Names must match.** phyloseq links the tables through their row and
+column **names**: sample names in the abundance table must match the row
+names of the metadata table. That's why Module 1 converts the `sample_id`
+column of the metadata into row names before building the object.
+
+```{r names-match}
+head(sample_names(my_ps))
+head(rownames(meta))
+all(sample_names(my_ps) %in% rownames(meta))   # should be TRUE
+```
+
+Watch what happens if a single name has a typo in the metadata: here the
+first sample, `CL3`, is renamed `cl3` (lower case).
+
+```{r names-mismatch}
+meta_typo <- meta
+rownames(meta_typo)[1] <- "cl3"
+
+ps_typo <- phyloseq(
+  otu_table(counts, taxa_are_rows = TRUE),
+  tax_table(taxa),
+  sample_data(meta_typo)
+)
+nsamples(my_ps)    # before
+nsamples(ps_typo)  # after
+```
+
+**Question:** What happened to sample `CL3`? Did R give you an error or a
+warning? Why is that dangerous, and how would you check for it in your own
+analysis?
+
+---
+
+# Part C — Your turn
+
+## 14. One question, one figure
+
+Pick **one** of the two questions below and work through its cells. You
+only need to run the option you chose. The code is written for you. Your
+job is to run it, look carefully at the output, choose your figure and
+explain what it shows.
+
+At the end you will save **one figure** and write **3–5 sentences** of
+interpretation. That's the deliverable format for every module of this
+course.
+
+```{r output-dir}
+output_dir <- "~/module0_output"            # where your figure will be saved
+dir.create(output_dir, showWarnings = FALSE)
+```
+
+---
+
+### Option A — Do human-associated communities differ from environmental ones?
+
+GlobalPatterns has no column saying whether a sample comes from a human
+body or from the environment. You'll create one, exactly as you added a
+column to a data frame in section 5. The mock community samples are left
+out: they come from neither.
+
+```{r A-new-variable}
+gp_all <- subset_samples(GlobalPatterns, SampleType != "Mock")
+
+meta_all <- data.frame(sample_data(gp_all))
+meta_all$Origin <- ifelse(meta_all$SampleType %in% c("Feces", "Skin", "Tongue"),
+                          "Human", "Environment")
+
+table(meta_all$SampleType, meta_all$Origin)   # check: is every sample type in the right group?
+```
+
+```{r A-put-back}
+sample_data(gp_all) <- sample_data(meta_all)              # put the updated metadata back
+gp_all <- prune_taxa(taxa_sums(gp_all) > 0, gp_all)
+gp_all_rel <- transform_sample_counts(gp_all, function(x) x / sum(x))
+gp_all
+```
+
+**A1. Beta diversity.** Colour shows the sample type, shape shows the origin.
+
+```{r A-ordination}
+ord_all <- ordinate(gp_all_rel, method = "PCoA", distance = "bray")
+
+fig_A_ordination <- plot_ordination(gp_all_rel, ord_all,
+                                    color = "SampleType", shape = "Origin") +
+  geom_point(size = 4) +
+  theme_bw()
+fig_A_ordination
+```
+
+**A2. Alpha diversity**, computed on raw counts.
+
+```{r A-alpha}
+fig_A_alpha <- plot_richness(gp_all, x = "Origin", color = "SampleType",
+                             measures = c("Observed", "Shannon")) +
+  theme_bw()
+fig_A_alpha
+```
+
+**Questions:**
+
+* Along which axis do human and environmental samples separate, if at all?
+* Do the three human body sites look alike, or is "Human" hiding very
+  different communities? Same question for "Environment".
+* Which group is more diverse? Is that true for every sample type in it?
+
+---
+
+### Option B — A mock community: did we get back what was put in?
+
+The three **Mock** samples (`Even1`, `Even2`, `Even3`) are not natural
+communities. They are DNA from a known set of bacterial strains, mixed in
+**equal amounts** ("even") and sequenced like the real samples. Mock
+communities are how researchers test a method: we know the true answer, so
+we can see how far the result is from it. A mock community typically
+contains tens of strains, not thousands.
+
+```{r B-subset}
+mock <- subset_samples(GlobalPatterns, SampleType == "Mock")
+mock <- prune_taxa(taxa_sums(mock) > 0, mock)
+mock_rel <- transform_sample_counts(mock, function(x) x / sum(x))
+
+ntaxa(mock)   # how many taxa were detected?
+```
+
+**B1. How many taxa really matter?** The mean relative abundance of each
+taxon over the three replicates, sorted from most to least abundant:
+
+```{r B-dominant}
+mean_abund <- sort(taxa_sums(mock_rel) / nsamples(mock_rel), decreasing = TRUE)
+
+sum(cumsum(mean_abund) < 0.95) + 1   # number of taxa needed to reach 95% of the reads
+sum(mean_abund > 0.001)              # number of taxa above 0.1% abundance
+```
+
+```{r B-rank-abundance}
+rank_df <- data.frame(rank = seq_along(mean_abund), abundance = mean_abund)
+
+fig_B_rank <- ggplot(rank_df[1:300, ], aes(x = rank, y = abundance)) +
+  geom_point() +
+  scale_y_log10() +
+  labs(x = "Taxon rank (1 = most abundant)",
+       y = "Mean relative abundance (log scale)",
+       title = "Rank-abundance curve of the mock community (top 300 taxa)") +
+  theme_bw()
+fig_B_rank
+```
+
+**B2. Are the members really equal?** The 20 most abundant genera in each
+replicate:
+
+```{r B-barplot}
+mock_genus <- tax_glom(mock_rel, taxrank = "Genus", NArm = FALSE)
+top20 <- names(sort(taxa_sums(mock_genus), decreasing = TRUE))[1:20]
+
+fig_B_bars <- plot_bar(prune_taxa(top20, mock_genus), fill = "Genus") +
+  labs(y = "Relative abundance") +
+  theme_bw()
+fig_B_bars
+```
+
+**Questions:**
+
+* Thousands of taxa were detected in a community of tens of strains. Where
+  could all the extra taxa come from? (Think about sequencing errors,
+  contamination, and chimeras.)
+* The strains were mixed in equal amounts. Are their abundances equal? Give
+  at least two reasons why they might not be. (Think about DNA extraction,
+  PCR primers, and how many copies of the 16S gene each genome carries.)
+* Do the three replicates agree with each other? What does that tell you
+  about where the biases come from?
+* In Module 1 you will use DADA2, which is designed to remove sequencing
+  errors. Which of the problems you saw here should it fix, and which not?
+
+---
+
+## 15. Save your figure and interpret it
+
+**`>> YOUR DECISION <<` — which figure best answers your question?**
+Replace `fig_A_ordination` with the name of the figure you chose:
+`fig_A_ordination`, `fig_A_alpha`, `fig_B_rank` or `fig_B_bars`.
+
+```{r save-figure}
+my_figure <- fig_A_ordination   # <-- replace with your chosen figure
+
+ggsave(file.path(output_dir, "module0_figure.png"), my_figure,
+       width = 9, height = 5)
+```
+
+**Your interpretation** (double-click this cell to edit it). In 3–5
+sentences: what question did you ask, what does the figure show, and what is
+one limitation of this analysis (number of samples, biases, …)?
+
+*Write your interpretation here.*
+
+---
+
+## Wrap-up
+
+Before Module 1, check you can answer these:
+
+1. What does `<-` do? What do `[ ]` and `$` do?
+2. Why do we load packages with `library()` at the top of each notebook?
+3. What are the parts of a phyloseq object, and what does each contain?
+4. Why do we convert counts to relative abundance before comparing samples?
+5. When you build a phyloseq object, what does `taxa_are_rows` tell R?
+
+### Functions you'll see again in Module 1
+
+| Function | What it does | Where you saw it here |
+|---|---|---|
+| `phyloseq()`, `otu_table()`, `tax_table()`, `sample_data()` | build / access the object | sections 8, 13 |
+| `transform_sample_counts()` | counts → relative abundance | section 11 |
+| `tax_glom()` | sum taxa at a given rank | section 11 |
+| `prune_taxa()`, `taxa_sums()` | keep a chosen set of taxa | sections 10, 11 |
+| `plot_bar()` | stacked bar plot | section 11 |
+| `plot_richness()` | alpha diversity | section 12 |
+| `ordinate()`, `plot_ordination()` | beta diversity | section 12 |
+
+### Optional challenge
+
+Make the bar plot of section 11 again, but at **Class** level instead of
+Phylum, and for only two sample types of your choice. Which lines do you need
+to change?
