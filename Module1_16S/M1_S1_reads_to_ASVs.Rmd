@@ -13,59 +13,129 @@ knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
 Today you will take **real raw 16S rRNA amplicon reads** from wastewater treatment
 plants (WWTPs) around the world and turn them into an **ASV table**: a matrix of
 exactly which microbial sequence variants were found, in which samples, and how
-often.
+often. At the end of the session you will also give each ASV a name
+(taxonomy), ready for Session 2.
 
 You are not expected to write R code from scratch today. Every chunk below is
 already written. Your job is to **run each chunk, look at what it produces, and
 make a small number of justified decisions** — marked `>> YOUR DECISION <<` —
 based on the plots and tables you see. There is no single "correct" number for
 these decisions; what matters is that your choice is grounded in what the data
-show you.
+show you. Where you see **Predict first**, write down what you expect *before*
+running the chunk, then compare.
 
-Run chunks one at a time (click the green "Run" arrow, or `Ctrl+Enter` /
-`Cmd+Enter`), and read the output before moving to the next chunk.
+Run chunks one at a time (`Shift+Enter`), and read the output before moving to
+the next chunk. A chunk is still running while it shows `[*]` on its left.
 
 ---
 
 ## 0. Setup
 
-```{r libraries}
+```{r}
 library(dada2)
 library(tidyverse)
 ```
 
-```{r config}
-# --- SESSION CONFIG: adjust these paths if your instructor gives you different ones ---
-raw_reads_dir   <- "/path/to/shared/wwtp_16S/raw_reads"     # forward+reverse fastq.gz files
-metadata_path   <- "/path/to/shared/wwtp_16S/sample_metadata.csv"
-output_dir      <- "~/module1_output"                        # where YOUR results get saved
+```{r}
+# --- SESSION CONFIG: your instructor sets course_dir once; you should not need to change anything else ---
+course_dir      <- "/path/to/shared/27221"                       # shared, read-only course folder
+raw_reads_dir   <- file.path(course_dir, "module1/raw_reads")    # forward+reverse fastq.gz files
+metadata_path   <- file.path(course_dir, "module1/sample_metadata.csv")
+midas_ref_path  <- file.path(course_dir, "module1/reference/MiDAS4.fasta.gz")  # for section 10
+output_dir      <- "~/module1_output"                            # where YOUR results get saved
 dir.create(output_dir, showWarnings = FALSE)
+
+# Many students share the same machine: use a fixed number of CPU cores
+# instead of "all of them" (multithread = TRUE would grab every core).
+n_threads <- 4
+
+# Primers used to amplify this 16S V4 dataset (515F / 806R) - needed to strip
+# them off before denoising (see "0.5 Remove primers" below)
+FWD_PRIMER <- "GTGCCAGCMGCCGCGGTAA"    # 515F (Caporaso)
+REV_PRIMER <- "GGACTACHVGGGTWTCTAAT"   # 806R (Apprill)
+cutadapt   <- "cutadapt"               # cutadapt is installed in the course environment
 ```
 
-```{r inspect-inputs}
-# Forward and reverse read files are expected to follow the pattern
-# SAMPLENAME_R1.fastq.gz / SAMPLENAME_R2.fastq.gz
-fnFs <- sort(list.files(raw_reads_dir, pattern = "_R1.fastq.gz$", full.names = TRUE))
-fnRs <- sort(list.files(raw_reads_dir, pattern = "_R2.fastq.gz$", full.names = TRUE))
-sample.names <- str_remove(basename(fnFs), "_R1.fastq.gz$")
+```{r}
+# Forward and reverse read files: SAMPLE_1.fastq.gz / SAMPLE_2.fastq.gz (as
+# downloaded from SRA/ENA) or SAMPLE_R1.fastq.gz / SAMPLE_R2.fastq.gz
+fnFs <- sort(list.files(raw_reads_dir, pattern = "_R?1\\.fastq\\.gz$", full.names = TRUE))
+fnRs <- sort(list.files(raw_reads_dir, pattern = "_R?2\\.fastq\\.gz$", full.names = TRUE))
+sample.names <- str_remove(basename(fnFs), "_R?1\\.fastq\\.gz$")
+fnFs.raw <- fnFs   # keep the raw file names, we count reads in them below
 
-metadata <- read_csv(metadata_path)
+metadata <- read_csv(metadata_path, show_col_types = FALSE)
 
-# Sanity check: do we have the same number of forward/reverse files, and do
-# they match the metadata table?
+# Sanity check: same number of forward/reverse files, and do they match the metadata?
 length(fnFs); length(fnRs)
 head(metadata)
+setdiff(sample.names, metadata$sample_id)   # samples with reads but no metadata
+setdiff(metadata$sample_id, sample.names)   # samples with metadata but no reads
 ```
 
-**Question:** How many samples do you have? Do the sample names in `metadata`
-match `sample.names`? (If not, stop here and flag it — everything downstream
-depends on this being correct.)
+**Question:** How many samples do you have? Both `setdiff()` lines should print
+`character(0)` (an empty list). If they don't, stop here and call a TA —
+everything downstream depends on reads and metadata matching.
+
+---
+
+## 0.5 Remove primers before anything else
+
+Your raw reads still contain the PCR primers used to amplify the 16S V4
+region (515F/806R), plus a short, variable-length "heterogeneity spacer"
+that many Illumina library preps insert before the primer to improve
+base-calling diversity across a flow cell. Left in place, these
+non-biological bases get treated by DADA2 as if they were real sequence —
+which inflates the apparent chimera rate later on and shifts your merged
+sequence lengths away from the true ~253 bp V4 amplicon.
+
+We strip them here with `cutadapt`, searching for each primer near the start
+of every read (this automatically absorbs the variable-length spacer — we
+don't need to know its exact length) and discarding any read pair where a
+primer isn't found at all (a useful QC signal on its own: those are usually
+off-target amplification, not worth keeping).
+
+You don't need to understand every line of the loop below. What matters: for
+each sample `i`, it runs the command
+`cutadapt -g FWD -G REV --discard-untrimmed -o out_R1 -p out_R2 in_R1 in_R2`.
+
+```{r}
+primer_trimmed_dir <- file.path(output_dir, "primer_trimmed")
+dir.create(primer_trimmed_dir, showWarnings = FALSE)
+
+fnFs.cut <- file.path(primer_trimmed_dir, basename(fnFs))
+fnRs.cut <- file.path(primer_trimmed_dir, basename(fnRs))
+
+for (i in seq_along(fnFs)) {
+  system2(cutadapt, args = c(
+    "-g", FWD_PRIMER, "-G", REV_PRIMER,
+    "--discard-untrimmed",
+    "-o", fnFs.cut[i], "-p", fnRs.cut[i],
+    fnFs[i], fnRs[i]
+  ), stdout = FALSE)
+}
+
+# From here on, work with the primer-trimmed reads instead of the raw ones
+fnFs <- fnFs.cut
+fnRs <- fnRs.cut
+
+# How many read pairs survived primer removal, per sample?
+count_reads <- function(f) length(ShortRead::readFastq(f))
+data.frame(
+  sample = sample.names,
+  raw_reads = unname(sapply(fnFs.raw, count_reads)),
+  primer_trimmed_reads = unname(sapply(fnFs, count_reads))
+)
+```
+
+**Question:** What fraction of read pairs had both primers? Is it similar
+for all samples?
 
 ---
 
 ## 1. Look at read quality before doing anything else
 
-```{r quality-profiles}
+```{r}
 plotQualityProfile(fnFs[1:2])  # forward reads, first two samples
 plotQualityProfile(fnRs[1:2])  # reverse reads, first two samples
 ```
@@ -79,20 +149,21 @@ sequencing, not a problem with your samples.
 Look at the plots above. At roughly which position does quality drop below a
 score of ~30? Note down a sensible truncation length for forward reads
 (`truncLenF`) and reverse reads (`truncLenR`) — you want to cut off the
-low-quality tail, but forward + reverse reads still need to overlap enough to
-merge later (the amplicon region here is short enough that this is not usually
-a problem, but keep it in mind).
+low-quality tail, but forward + reverse reads still need to overlap to merge
+later. The V4 amplicon is ~253 bp after primer removal, and merging needs at
+least ~20 bp of overlap, so `truncLenF + truncLenR` must be at least ~275.
 
-```{r truncation-decision}
+```{r}
 truncLenF <- 0   # <-- replace 0 with your chosen value, based on the plot above
 truncLenR <- 0   # <-- replace 0 with your chosen value, based on the plot above
+if (truncLenF + truncLenR < 275) warning("Forward + reverse length below ~275: reads may not overlap enough to merge.")
 ```
 
 ---
 
 ## 2. Filter and trim
 
-```{r filter-trim}
+```{r}
 filtFs <- file.path(output_dir, "filtered", paste0(sample.names, "_F_filt.fastq.gz"))
 filtRs <- file.path(output_dir, "filtered", paste0(sample.names, "_R_filt.fastq.gz"))
 names(filtFs) <- sample.names
@@ -106,7 +177,7 @@ out <- filterAndTrim(
   truncQ = 2,
   rm.phix = TRUE,
   compress = TRUE,
-  multithread = TRUE
+  multithread = n_threads
 )
 out
 ```
@@ -122,37 +193,45 @@ reads here is worth flagging before you interpret anything from it later.
 
 DADA2's core idea is to learn a model of how sequencing errors occur at each
 position/quality score, so it can tell a true biological variant apart from a
-sequencing error.
+sequencing error. This is the slowest step of the day (a few minutes): read
+the next question while it runs.
 
-```{r learn-errors}
-errF <- learnErrors(filtFs, multithread = TRUE)
-errR <- learnErrors(filtRs, multithread = TRUE)
+```{r}
+# nbases = 2e7: learn the model from ~20 million bases instead of the default
+# 100 million. Plenty for a good fit, and about 4x faster in class.
+errF <- learnErrors(filtFs, nbases = 2e7, multithread = n_threads)
+errR <- learnErrors(filtRs, nbases = 2e7, multithread = n_threads)
 ```
 
-```{r plot-errors}
+```{r}
 plotErrors(errF, nominalQ = TRUE)
 ```
 
 **Question:** The black line is the fitted error model; the points are the
-observed error rates. Does the fitted line reasonably follow the observed
-points, and do error rates decrease as quality score increases (as expected)?
-If the fit looks poor, that's a signal something upstream (e.g. truncation
-length) may need revisiting.
+observed error rates; the red line is what the quality scores alone would
+predict. Does the fitted line reasonably follow the observed points, and do
+error rates decrease as quality score increases (as expected)? If the fit
+looks poor, that's a signal something upstream (e.g. truncation length) may
+need revisiting.
 
 ---
 
 ## 4. Denoise (infer ASVs)
 
-```{r dada}
-dadaFs <- dada(filtFs, err = errF, multithread = TRUE)
-dadaRs <- dada(filtRs, err = errR, multithread = TRUE)
+**Predict first:** each sample has ~40,000 reads. How many *distinct* true
+sequences (ASVs) do you expect per sample: ~10, ~100, ~1,000 or ~10,000?
+
+```{r}
+dadaFs <- dada(filtFs, err = errF, multithread = n_threads)
+dadaRs <- dada(filtRs, err = errR, multithread = n_threads)
+dadaFs[[1]]   # summary for the first sample
 ```
 
 ---
 
 ## 5. Merge paired reads
 
-```{r merge}
+```{r}
 mergers <- mergePairs(dadaFs, filtFs, dadaRs, filtRs, verbose = TRUE)
 ```
 
@@ -164,26 +243,29 @@ insufficient overlap between forward and reverse reads.
 
 ## 6. Build the sequence table
 
-```{r seqtab}
+```{r}
 seqtab <- makeSequenceTable(mergers)
 dim(seqtab)                       # samples x unique sequence variants
 table(nchar(getSequences(seqtab)))  # distribution of sequence lengths
 ```
 
 **Question:** Do the sequence lengths cluster tightly around the expected
-amplicon length for this region, or is there a long tail of unexpectedly
-short/long sequences? Unexpected lengths are often a sign of non-specific
-amplification and can be filtered out.
+amplicon length for this region (~253 bp), or is there a long tail of
+unexpectedly short/long sequences? Unexpected lengths are often a sign of
+non-specific amplification and can be filtered out.
 
 ---
 
 ## 7. Remove chimeras
 
-```{r chimeras}
-seqtab.nochim <- removeBimeraDenovo(seqtab, method = "consensus", multithread = TRUE, verbose = TRUE)
+```{r}
+seqtab.nochim <- removeBimeraDenovo(seqtab, method = "consensus", multithread = n_threads, verbose = TRUE)
 dim(seqtab.nochim)
 sum(seqtab.nochim) / sum(seqtab)   # fraction of reads retained after chimera removal
 ```
+
+**Question:** Chimeras are often a large fraction of the *ASVs* but a small
+fraction of the *reads*. Is that the case here? Why would that be?
 
 ---
 
@@ -192,7 +274,7 @@ sum(seqtab.nochim) / sum(seqtab)   # fraction of reads retained after chimera re
 This is the single most important sanity-check table in a DADA2 workflow —
 always look at it before trusting your results.
 
-```{r track}
+```{r}
 getN <- function(x) sum(getUniques(x))
 track <- data.frame(
   input      = out[, 1],
@@ -203,21 +285,48 @@ track <- data.frame(
   nonchim    = rowSums(seqtab.nochim)
 )
 rownames(track) <- sample.names
+track$kept_pct <- round(100 * track$nonchim / track$input, 1)
 track
 ```
 
 **Question:** Is there any step where a sample loses a disproportionate
 fraction of reads compared to the others? If so, which step, and what would
-you check next?
+you check next? One sample has about five times more reads than the others —
+does that matter for comparing samples? (Keep this in mind for Session 2.)
 
 ---
 
 ## 9. Save your output for Session 2
 
-```{r save}
+```{r}
 saveRDS(seqtab.nochim, file.path(output_dir, "seqtab_nochim.rds"))
 write_csv(metadata, file.path(output_dir, "metadata_used.csv"))
+write_csv(rownames_to_column(track, "sample_id"), file.path(output_dir, "read_tracking.csv"))
 ```
+
+---
+
+## 10. Give the ASVs a name: taxonomy against MiDAS 4
+
+An ASV is just a DNA sequence. To say *who* it is, we compare it with a
+reference database of named 16S sequences. We use **MiDAS 4**, built from
+full-length 16S sequences of activated sludge and anaerobic digesters
+worldwide, so most WWTP bacteria have a close relative in it — often down to
+genus or species level, which generic databases rarely reach for these
+organisms. (MiDAS: Dueholm et al. 2022, *Nat Commun*; Aalborg University.)
+
+This takes several minutes; start it, then join the discussion.
+
+```{r}
+taxa <- assignTaxonomy(seqtab.nochim, midas_ref_path, multithread = n_threads)
+saveRDS(taxa, file.path(output_dir, "taxa.rds"))
+
+# What fraction of ASVs got a name at each rank?
+round(colMeans(!is.na(taxa)), 2)
+```
+
+**Question:** How far down the ranks (domain → genus) do most ASVs get a name?
+Would a generic database do better or worse here, and why?
 
 ---
 
@@ -228,5 +337,8 @@ write_csv(metadata, file.path(output_dir, "metadata_used.csv"))
 - You made a handful of judgment calls today (truncation length, filtering
   stringency). If a classmate had made slightly different choices, would you
   expect wildly different biological conclusions later on? Why or why not?
-- Bring your saved `seqtab_nochim.rds` to Session 2 — that's where we turn
-  this table into biology.
+- Your `seqtab_nochim.rds` and `taxa.rds` are saved in `~/module1_output` —
+  that's where Session 2 picks up.
+
+**Deliverable (short):** your read-tracking table plus 2–3 sentences: which
+sample would you flag or drop, and why?

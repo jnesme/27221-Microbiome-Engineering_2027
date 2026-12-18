@@ -25,9 +25,26 @@ genes in these two species. Genome-resolved metagenomics is what let them
 move from "the community protects the plant" to "these two organisms, and
 these specific genes, protect the plant."
 
-Today's dataset is more complex than that: a multi-member root SynCom, shotgun
-sequenced (Selten et al.), with the isolate genomes used to build the SynCom
-available as ground truth.
+Today's dataset is more complex than that (Selten et al., bioRxiv 2024,
+PRJNA1131994). Three culture collections were isolated from the roots of
+barley (HvSC, 364 strains), *Lotus* (LjSC) and *Arabidopsis* (AtSC), and put
+back onto sterile plants of all three species. Each inoculum, and the
+rhizosphere (`RZ`), endosphere (`ES`) and nodule (`NOD`) samples, were shotgun
+sequenced. Today you assemble a sample of the **barley inoculum itself**
+(`Input_HvSC_B4`), subsampled to 1 million read pairs so it finishes in class.
+
+### Five terminal commands you need today
+
+| Command | What it does |
+|---|---|
+| `cd DIR` / `ls -lh DIR` | go into a folder / list what's in it |
+| `export NAME=value` then `$NAME` | store a value (a path, a sample name) and reuse it |
+| `conda activate ENV` | switch on the course software |
+| `for X in ...; do ...; done` | repeat a command for several files |
+| `Ctrl+C` | stop the running command |
+
+Copy one block at a time. If a block prints an error, stop and ask a TA before
+running the next one: every step uses the previous step's output.
 
 ---
 
@@ -37,10 +54,12 @@ available as ground truth.
 # Activate the shared conda environment (ask your instructor for the exact name if different)
 conda activate anvio-9
 
-# --- SESSION CONFIG: adjust these paths if your instructor gives you different ones ---
-export RAW_READS_DIR=/work3/josne/github/27221-Microbiome-Engineering_2027/Module2_MetaG/raw_reads_subsampled   # small, live-processing subset
-export SAMPLE=SRR29710017   # the sample you're working with today (LjSC SynCom, sequenced directly - no plant host)
-export WORKDIR=~/module2_output
+# --- SESSION CONFIG: your instructor sets COURSE_DIR once ---
+export COURSE_DIR=/path/to/shared/27221
+export RAW_READS_DIR=$COURSE_DIR/module2/session1/raw_reads_subsampled   # small, live-processing subset
+export SAMPLE=SRR29710019   # Input_HvSC_B4: the barley inoculum itself, no plant DNA, 1 M read pairs
+export WORKDIR=~/module2_output/session1
+export THREADS=4            # many students share one machine: never use more than this
 mkdir -p $WORKDIR
 cd $WORKDIR
 ```
@@ -69,7 +88,8 @@ for R1 in $RAW_READS_DIR/*_R1.fastq.gz; do
     -o $WORKDIR/qc/${SAMPLE}_R1.trimmed.fastq.gz \
     -O $WORKDIR/qc/${SAMPLE}_R2.trimmed.fastq.gz \
     --json $WORKDIR/qc/${SAMPLE}.fastp.json \
-    --html $WORKDIR/qc/${SAMPLE}.fastp.html
+    --html $WORKDIR/qc/${SAMPLE}.fastp.html \
+    -w $THREADS
 done
 ```
 
@@ -89,8 +109,21 @@ megahit \
   -1 $WORKDIR/qc/${SAMPLE}_R1.trimmed.fastq.gz \
   -2 $WORKDIR/qc/${SAMPLE}_R2.trimmed.fastq.gz \
   -o $WORKDIR/assembly/$SAMPLE \
-  --min-contig-len 1000
+  --min-contig-len 1000 \
+  -t $THREADS
 ```
+
+This takes 8–15 minutes. While it runs, look at the host-DNA table below.
+
+```bash
+# How much of each kind of sample was plant DNA? (from the instructor's host-depletion run)
+head -1 $COURSE_DIR/module2/session1/depletion_summary.tsv
+grep -E "Input|_RZ_|_NOD_|_ES_" $COURSE_DIR/module2/session1/depletion_summary.tsv | sort -t$'\t' -k6,6g | awk -F'\t' '{print $2"\t"$6"% plant\t"$7" pairs left"}' | head -60
+```
+
+**Question:** Which compartment (`Input`, `RZ`, `NOD`, `ES`) is mostly plant
+DNA? An endosphere sample sequenced to 10 million pairs keeps how many
+bacterial read pairs? Would you try to assemble it?
 
 **`>> YOUR DECISION <<`** — `--min-contig-len` sets the shortest contig
 megahit will report. We've suggested 1000 bp as a reasonable default for
@@ -135,27 +168,41 @@ anvi-gen-contigs-database \
 ```bash
 # HMM search for bacterial/archaeal single-copy core genes — the backbone of
 # later completion/redundancy estimates for any bins you recover
-anvi-run-hmms -c $WORKDIR/${SAMPLE}-CONTIGS.db --num-threads 4
+anvi-run-hmms -c $WORKDIR/${SAMPLE}-CONTIGS.db --num-threads $THREADS
+```
+
+```bash
+# Who is in the inoculum? Match ribosomal proteins against the GTDB reference
+anvi-run-scg-taxonomy -c $WORKDIR/${SAMPLE}-CONTIGS.db --num-threads $THREADS
+anvi-estimate-scg-taxonomy -c $WORKDIR/${SAMPLE}-CONTIGS.db --metagenome-mode \
+  -o $WORKDIR/${SAMPLE}-scg-taxonomy.txt
+cat $WORKDIR/${SAMPLE}-scg-taxonomy.txt
 ```
 
 ```bash
 # Optional, if time allows: functional annotation
-anvi-run-ncbi-cogs -c $WORKDIR/${SAMPLE}-CONTIGS.db --num-threads 4
+anvi-run-ncbi-cogs -c $WORKDIR/${SAMPLE}-CONTIGS.db --num-threads $THREADS \
+  --cog-data-dir $COURSE_DIR/databases/cogs
 ```
 
 ```bash
 # Quick summary of what's in the contigs database so far
-anvi-display-contigs-stats $WORKDIR/${SAMPLE}-CONTIGS.db
+anvi-display-contigs-stats $WORKDIR/${SAMPLE}-CONTIGS.db --server-only -P 8080
 ```
 
-`anvi-display-contigs-stats` starts a small local web server — open the URL it
-prints in a browser tab inside your ThinLinc session.
+`anvi-display-contigs-stats` starts a small local web server — open
+`http://localhost:8080` in a browser tab inside your ThinLinc session, and
+press `Ctrl+C` in the terminal when you're done. (Two students on the same
+machine can't both use port 8080: if you get "port in use", try 8081, 8082...)
 
-**Question:** How many single-copy core gene hits did anvi'o find, and how
-does that compare to the number you'd expect from a handful of bacterial
-genomes (a single bacterial genome typically carries close to one copy of
-each of ~70–140 commonly used marker genes)? What would a much lower count
-suggest about your assembly?
+**Question:** The `Bacteria_71` set has 71 genes that almost every bacterial
+genome carries once. How many hits did anvi'o find, and how many genomes does
+it estimate are in your assembly? The barley inoculum contains **364
+strains**. Why is the estimate so far off? Think about read depth per strain
+(1 million read pairs shared by hundreds of genomes) and about what happens in
+the assembly graph when 31 closely related *Mesorhizobium* strains differ by a
+few percent of their sequence. Look at the N50 too: are these contigs long
+enough to hold whole genes and operons?
 
 ---
 
@@ -188,7 +235,8 @@ anvi-profile \
 anvi-interactive \
   -c $WORKDIR/${SAMPLE}-CONTIGS.db \
   -p $WORKDIR/${SAMPLE}-PROFILE/PROFILE.db \
-  --title "SynCom $SAMPLE - TNF preview"
+  --title "SynCom $SAMPLE - TNF preview" \
+  --server-only -P 8080
 ```
 
 This opens the same interactive interface you'll use for real binning in
@@ -219,3 +267,9 @@ genome"?
 - Keep your `${SAMPLE}-CONTIGS.db` and `${SAMPLE}-PROFILE/` — you'll compare
   what a small-scale, single sample (and its TNF-only tree) can tell you
   against the full, coverage-informed profile in Session 2.
+- **Closing question, for next time:** this inoculum has ~360 strains, often
+  several per species. What do you expect binning to do with them?
+
+**Deliverable (short):** your assembly stats (contigs, N50, longest contig,
+single-copy gene hits) and 3 sentences: is this assembly good enough to
+recover genomes, and what limits it?
